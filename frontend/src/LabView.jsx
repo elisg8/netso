@@ -1150,6 +1150,7 @@ function Editor({ name, templates, onError, onBack, onReloadTemplates }) {
       <div className="workspace">
         {guideDlg && <GuidePanel lab={lab} generated={generated} readOnly={readOnly} onClose={() => setGuideDlg(false)}
           onChange={(field, t) => { mutate((l) => { l[field] = t }); save() }} />}
+        {!readOnly && <NodePalette templates={templates} locked={locked} onAdd={(opts) => addNodes(opts)} />}
         <div className="ed-center">
           <div className={`canvas ${linking ? 'linking' : ''}`} ref={wrapper}
             onMouseMove={(e) => { lastPointer.current = { x: e.clientX, y: e.clientY } }}
@@ -1458,6 +1459,72 @@ function Editor({ name, templates, onError, onBack, onReloadTemplates }) {
 
 // ------------------------------------------------------------- top bar, palette, inspector sections
 const DRAG_TPL = 'application/x-netso-template'
+
+// device categories for the side palette, in display order; derived from the template's icon
+const NODE_CATS = ['router', 'l3switch', 'switch', 'firewall', 'server', 'host', 'container', 'net']
+const catOf = (tpl) => {
+  const i = tpl.icon || 'router'
+  if (i === 'l3switch') return 'l3switch'
+  if (i === 'switch') return 'switch'
+  if (i === 'firewall') return 'firewall'
+  if (i === 'server') return 'server'
+  if (i === 'host') return 'host'
+  if (i === 'container') return 'container'
+  if (i === 'router') return 'router'
+  return 'net'  // bridge, cloud, nat, vxlan, external…
+}
+
+// Minimal left dock: search + templates grouped by category; drag a row onto the canvas (or click to add at center).
+function NodePalette({ templates, locked, onAdd }) {
+  useLang()
+  const [collapsed, setCollapsed] = usePref('netso.palette.collapsed', false)
+  const [q, setQ] = useState('')
+  const [all, setAll] = usePref('netso.palette.all', false)
+  const ql = q.trim().toLowerCase()
+  const list = templates
+    .filter((tp) => all || tp.ready !== false)
+    .filter((tp) => !ql || `${tplTitle(tp)} ${tp.name} ${tp.vendor || ''}`.toLowerCase().includes(ql))
+    .sort(byTitle)
+  const groups = NODE_CATS.map((key) => [key, list.filter((tp) => catOf(tp) === key)]).filter(([, arr]) => arr.length)
+  if (collapsed) {
+    return <button className="node-dock-tab" title={t('labview.nodesPaletteShow')} onClick={() => setCollapsed(false)}>
+      <Ui name="nodes" size={16} /><Ui name="chev" size={12} />
+    </button>
+  }
+  return (
+    <aside className="node-dock">
+      <div className="nd-head">
+        <Ui name="nodes" size={15} /><span className="grow">{t('labview.nodesPalette')}</span>
+        <button type="button" className="icon-btn" title={t('labview.collapse')} onClick={() => setCollapsed(true)}><Ui name="chev" size={14} /></button>
+      </div>
+      <div className="nd-search">
+        <Ui name="search" size={14} />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('labview.filter')} />
+        {q && <button type="button" className="nd-clear" title={t('labview.clearFilter')} onClick={() => setQ('')}><Ui name="close" size={12} /></button>}
+      </div>
+      <div className="nd-list">
+        {groups.map(([key, arr]) => (
+          <div key={key} className="nd-group">
+            <div className="nd-cat">{t(`labview.cat.${key}`)}</div>
+            {arr.map((tp) => (
+              <div key={tp.name} className={`nd-row ${locked ? 'off' : ''} ${tp.ready === false ? 'unsup' : ''}`}
+                draggable={!locked}
+                onDragStart={(e) => { e.dataTransfer.setData(DRAG_TPL, tp.name); e.dataTransfer.effectAllowed = 'copy' }}
+                onClick={() => { if (!locked) onAdd({ tpl: tp.name }) }}
+                title={locked ? tplTitle(tp) : t('labview.dragOrClickToAdd')}>
+                <Ui name="drag" size={12} />
+                <Icon name={tp.icon} size={18} />
+                <span className="grow">{tplTitle(tp)}</span>
+              </div>
+            ))}
+          </div>
+        ))}
+        {!list.length && <div className="nd-empty">{t('labview.none')}</div>}
+      </div>
+      <label className="nd-foot check small"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> {t('labview.showWithoutImage')}</label>
+    </aside>
+  )
+}
 
 // small persisted UI preference (per browser)
 function usePref(key, initial) {
