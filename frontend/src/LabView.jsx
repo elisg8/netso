@@ -1150,7 +1150,6 @@ function Editor({ name, templates, onError, onBack, onReloadTemplates }) {
       <div className="workspace">
         {guideDlg && <GuidePanel lab={lab} generated={generated} readOnly={readOnly} onClose={() => setGuideDlg(false)}
           onChange={(field, t) => { mutate((l) => { l[field] = t }); save() }} />}
-        {!readOnly && <NodePalette templates={templates} locked={locked} onAdd={(opts) => addNodes(opts)} />}
         <div className="ed-center">
           <div className={`canvas ${linking ? 'linking' : ''}`} ref={wrapper}
             onMouseMove={(e) => { lastPointer.current = { x: e.clientX, y: e.clientY } }}
@@ -1474,58 +1473,6 @@ const catOf = (tpl) => {
   return 'net'  // bridge, cloud, nat, vxlan, external…
 }
 
-// Minimal left dock: search + templates grouped by category; drag a row onto the canvas (or click to add at center).
-function NodePalette({ templates, locked, onAdd }) {
-  useLang()
-  const [collapsed, setCollapsed] = usePref('netso.palette.collapsed', false)
-  const [q, setQ] = useState('')
-  const [all, setAll] = usePref('netso.palette.all', false)
-  const ql = q.trim().toLowerCase()
-  const list = templates
-    .filter((tp) => all || tp.ready !== false)
-    .filter((tp) => !ql || `${tplTitle(tp)} ${tp.name} ${tp.vendor || ''}`.toLowerCase().includes(ql))
-    .sort(byTitle)
-  const groups = NODE_CATS.map((key) => [key, list.filter((tp) => catOf(tp) === key)]).filter(([, arr]) => arr.length)
-  if (collapsed) {
-    return <button className="node-dock-tab" title={t('labview.nodesPaletteShow')} onClick={() => setCollapsed(false)}>
-      <Ui name="nodes" size={16} /><Ui name="chev" size={12} />
-    </button>
-  }
-  return (
-    <aside className="node-dock">
-      <div className="nd-head">
-        <Ui name="nodes" size={15} /><span className="grow">{t('labview.nodesPalette')}</span>
-        <button type="button" className="icon-btn" title={t('labview.collapse')} onClick={() => setCollapsed(true)}><Ui name="chev" size={14} /></button>
-      </div>
-      <div className="nd-search">
-        <Ui name="search" size={14} />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('labview.filter')} />
-        {q && <button type="button" className="nd-clear" title={t('labview.clearFilter')} onClick={() => setQ('')}><Ui name="close" size={12} /></button>}
-      </div>
-      <div className="nd-list">
-        {groups.map(([key, arr]) => (
-          <div key={key} className="nd-group">
-            <div className="nd-cat">{t(`labview.cat.${key}`)}</div>
-            {arr.map((tp) => (
-              <div key={tp.name} className={`nd-row ${locked ? 'off' : ''} ${tp.ready === false ? 'unsup' : ''}`}
-                draggable={!locked}
-                onDragStart={(e) => { e.dataTransfer.setData(DRAG_TPL, tp.name); e.dataTransfer.effectAllowed = 'copy' }}
-                onClick={() => { if (!locked) onAdd({ tpl: tp.name }) }}
-                title={locked ? tplTitle(tp) : t('labview.dragOrClickToAdd')}>
-                <Ui name="drag" size={12} />
-                <Icon name={tp.icon} size={18} />
-                <span className="grow">{tplTitle(tp)}</span>
-              </div>
-            ))}
-          </div>
-        ))}
-        {!list.length && <div className="nd-empty">{t('labview.none')}</div>}
-      </div>
-      <label className="nd-foot check small"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> {t('labview.showWithoutImage')}</label>
-    </aside>
-  )
-}
-
 // small persisted UI preference (per browser)
 function usePref(key, initial) {
   const [v, setV] = useState(() => { try { const x = localStorage.getItem(key); return x == null ? initial : JSON.parse(x) } catch { return initial } })
@@ -1670,38 +1617,6 @@ export function ModalHead({ icon, title, sub, onClose }) {
 }
 
 // ------------------------------------------------------------- dialogs
-// searchable device picker (PNETLab "Template" box)
-function TplSelect({ list, value, onChange }) {
-  useLang()
-  const [open, setOpen] = useState(!value)
-  const [q, setQ] = useState('')
-  const cur = list.find((tpl) => tpl.name === value)
-  const ql = q.trim().toLowerCase()
-  const shown = list.filter((tpl) => !ql || `${tplTitle(tpl)} ${tpl.name}`.toLowerCase().includes(ql))
-  return (
-    <div className="tsel">
-      <button type="button" className="tsel-btn" onClick={() => setOpen((v) => !v)}>
-        {cur ? <><Icon name={cur.icon} size={20} /><span className="grow">{tplTitle(cur)}</span></> : <span className="grow muted">{t('labview.choose')}</span>}
-        <Ui name="chev" size={12} />
-      </button>
-      {open && (
-        <div className="tsel-pop">
-          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('labview.search')}
-            onKeyDown={(e) => { if (e.key === 'Enter' && shown[0]) { e.preventDefault(); onChange(shown[0]); setOpen(false) } }} />
-          <div className="tsel-list">
-            {shown.map((tpl) => (
-              <div key={tpl.name} className={`tsel-row ${tpl.name === value ? 'on' : ''} ${tpl.ready === false ? 'unsup' : ''}`}
-                onClick={() => { onChange(tpl); setOpen(false); setQ('') }}>
-                <Icon name={tpl.icon} size={18} />{tplTitle(tpl)}
-              </div>
-            ))}
-            {!shown.length && <div className="tsel-row muted">{t('labview.none')}</div>}
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
 
 function AddNodeDialog({ templates, lab, at, onClose, onAdd }) {
   const boxRef = useRef(null)
@@ -1715,7 +1630,13 @@ function AddNodeDialog({ templates, lab, at, onClose, onAdd }) {
   }, [at])
   useLang()
   const [all, setAll] = useState(false)
+  const [q, setQ] = useState('')
+  const [cat, setCat] = useState(null)
   const list = templates.filter((tp) => all || tp.ready !== false).sort(byTitle)
+  const ql = q.trim().toLowerCase()
+  const activeCats = NODE_CATS.filter((c) => list.some((tp) => catOf(tp) === c))
+  const shown = list.filter((tp) => (!cat || catOf(tp) === cat)
+    && (!ql || `${tplTitle(tp)} ${tp.name} ${tp.vendor || ''}`.toLowerCase().includes(ql)))
   const [tplName, setTplName] = useState(null)
   const empty = { count: 1, name: '', image: '', cpus: '', ram: '', nics: '', console: '' }
   const [f, setF] = useState(empty)
@@ -1743,9 +1664,29 @@ function AddNodeDialog({ templates, lab, at, onClose, onAdd }) {
     <div className="modal-bg" onClick={onClose}>
       <form className="modal add-node" ref={boxRef} style={pos || undefined} onClick={(e) => e.stopPropagation()} onSubmit={submit}>
         <ModalHead icon="plus" title={t('labview.addNode')} onClose={onClose} />
-        <div className="field"><span className="row-between">Template
-          <label className="check small"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> {t('labview.showWithoutImage')}</label></span>
-          <TplSelect list={list} value={tplName} onChange={pick} />
+        <div className="np-pick">
+          <div className="np-top">
+            <div className="np-search">
+              <Ui name="search" size={15} />
+              <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('labview.search')} />
+              {q && <button type="button" className="np-clear" title={t('labview.clearFilter')} onClick={() => setQ('')}><Ui name="close" size={12} /></button>}
+            </div>
+            <label className="check small np-all"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> {t('labview.showWithoutImage')}</label>
+          </div>
+          <div className="np-chips">
+            <button type="button" className={cat === null ? 'on' : ''} onClick={() => setCat(null)}>{t('labview.all')}</button>
+            {activeCats.map((c) => <button type="button" key={c} className={cat === c ? 'on' : ''} onClick={() => setCat(c)}>{t(`labview.cat.${c}`)}</button>)}
+          </div>
+          <div className="np-grid">
+            {shown.map((tp) => (
+              <button type="button" key={tp.name} className={`np-card ${tp.name === tplName ? 'on' : ''} ${tp.ready === false ? 'unsup' : ''}`}
+                onClick={() => pick(tp)} onDoubleClick={() => onAdd({ tpl: tp.name, count: 1 })} title={tplTitle(tp)}>
+                <Icon name={tp.icon} size={26} />
+                <span>{tplTitle(tp)}</span>
+              </button>
+            ))}
+            {!shown.length && <div className="np-empty">{t('labview.none')}</div>}
+          </div>
         </div>
         {tpl && <>
           {tpl.ready === false && <p className="hint warn">{tpl.kind === 'iol'
