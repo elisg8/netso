@@ -790,8 +790,8 @@ button.ghost-b { background: transparent; }
   background: var(--sunken); color: var(--muted); }
 .np-chips button:hover { color: var(--text); }
 .np-chips button.on { background: var(--accent); border-color: var(--accent); color: #fff !important; }
-.np-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; max-height: 300px; overflow-y: auto;
-  padding: 2px; }
+.np-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 10px;
+  max-height: 48vh; overflow-y: auto; overflow-x: hidden; padding: 2px; }
 .np-card { display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 14px 6px;
   border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); cursor: pointer; }
 .np-card:hover { border-color: var(--line2); background: var(--hover); }
@@ -801,7 +801,6 @@ button.ghost-b { background: transparent; }
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .np-card.unsup { opacity: 0.5; }
 .np-empty { grid-column: 1 / -1; padding: 24px 10px; text-align: center; color: var(--muted); font-size: 13px; }
-@media (max-width: 560px) { .np-grid { grid-template-columns: repeat(3, 1fr); } }
 .canvas { flex: 1; position: relative; min-height: 0; }
 .react-flow { --xy-background-color: var(--bg); }
 [data-theme="light"] .react-flow { --xy-background-color: #f7f8fc; }
@@ -1139,7 +1138,7 @@ button.ghost-b { background: transparent; }
 .cat-sub + .def-list .def-row { cursor: default; }
 
 /* add node (PNETLab style) */
-.modal.add-node { width: min(640px, 94vw); }
+.modal.add-node { width: min(980px, 95vw); max-height: 92vh; overflow-y: auto; }
 .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .row-between .check { padding: 0; font-weight: 400; }
 .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
