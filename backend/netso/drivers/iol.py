@@ -20,6 +20,28 @@ from .dynamips import IOS_SUFFIXES
 
 IOL_IDS = range(1, 512)  # the wrapper uses id + 512 for its side
 
+# IOL/IOU exchange frames over AF_UNIX datagram sockets; the kernel's default per-socket queue is tiny, so a
+# burst (STP/CDP on a switch) overflows it and the emulated AMD FastEthernet logs %AMDP2_FE-6-EXCESSCOLL.
+# EVE-NG/PNETLab raise this in their installers — we do the same, both persistently (install.sh) and here at
+# start (so existing installs are covered without a reinstall). It must be set before the sockets are bound.
+DGRAM_QLEN = 200000
+_DGRAM_QLEN_PROC = Path("/proc/sys/net/unix/max_dgram_qlen")
+
+
+def ensure_dgram_qlen(r: Runner) -> None:
+    if r.dry_run:
+        r.log.append(f"ensure net.unix.max_dgram_qlen >= {DGRAM_QLEN}")
+        return
+    try:
+        cur = int(_DGRAM_QLEN_PROC.read_text().strip())
+    except (OSError, ValueError):
+        return
+    if cur < DGRAM_QLEN:
+        try:
+            _DGRAM_QLEN_PROC.write_text(f"{DGRAM_QLEN}\n")
+        except OSError:
+            pass  # not root or sysctl read-only: install.sh sets it persistently instead
+
 
 def iourc_path() -> Path:
     """License file supplied by the user (NetSO never generates one)."""
@@ -87,6 +109,7 @@ class IolDriver:
     def start(self, lab: str, node: ResolvedNode, state: NodeState, wiring: dict[str, str], config: str | None = None) -> None:
         d = self.node_dir(lab, node.name)
         iol_id = state.iol_id or 0
+        ensure_dgram_qlen(self.r)  # avoid the %AMDP2_FE-6-EXCESSCOLL flood (small AF_UNIX datagram queue)
         if self.r.dry_run:
             binary = settings.images / (node.image or "") / "iol.bin"
         else:

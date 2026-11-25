@@ -27,6 +27,10 @@ for d in /usr/lib/i386-linux-gnu /usr/lib/x86_64-linux-gnu; do
 done
 # IOL tries to reach xml.cisco.com at startup: resolved locally so it does not hang waiting
 grep -q "xml.cisco.com" /etc/hosts || echo "127.0.0.127 xml.cisco.com" >> /etc/hosts
+# IOL/IOU exchange frames over AF_UNIX datagram sockets; the tiny default queue overflows on a switch and the
+# emulated AMD FastEthernet floods %AMDP2_FE-6-EXCESSCOLL. Raise it persistently, as EVE-NG/PNETLab do.
+echo "net.unix.max_dgram_qlen = 200000" > /etc/sysctl.d/99-netso.conf
+sysctl -p /etc/sysctl.d/99-netso.conf >/dev/null 2>&1 || true
 systemctl enable --now docker
 
 echo "==> Built-in Wireshark image (netso/wireshark), a few minutes..."
