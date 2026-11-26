@@ -16,6 +16,8 @@ Written from the publicly documented format; no code taken from GNS3/EVE-NG.
 from __future__ import annotations
 
 import argparse
+import collections
+import errno
 import fcntl
 import os
 import pty
@@ -24,6 +26,7 @@ import signal
 import socket
 import struct
 import sys
+import time
 import tty
 from pathlib import Path
 
@@ -91,6 +94,14 @@ def open_tap(name: str) -> int:
     return fd
 
 
+# Frames are moved without ever stalling the loop that drains IOL's socket. IOL's emulated AMD FastEthernet
+# logs %AMDP2_FE-6-EXCESSCOLL whenever a frame it transmits to us cannot be delivered — which happens when our
+# receive queue fills up because we were busy elsewhere (e.g. waiting on a slow tap write). So we never block:
+# the IOL socket is always recv()'d straight away, and frames that cannot go out yet wait in a per-destination
+# queue and leave when the tap/socket becomes writable. (iouyap/netio-bridge reach the same end with threads.)
+MAXQ = 4096  # frames buffered per destination before the oldest is dropped, so a dead peer cannot grow memory
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="netso-iolwrap")
     ap.add_argument("--dir", required=True)
@@ -124,6 +135,11 @@ def main(argv: list[str] | None = None) -> int:
     dgram = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     dgram.bind(str(me))
     dgram.setblocking(False)
+    for opt in (socket.SO_RCVBUF, socket.SO_SNDBUF):  # room for bursts so frames are not dropped
+        try:
+            dgram.setsockopt(socket.SOL_SOCKET, opt, 4 << 20)
+        except OSError:
+            pass
     tap_fds = [open_tap(t) for t in taps]
     by_fd = {fd: k for k, fd in enumerate(tap_fds)}
     out_port = [port_byte(bay, unit) for bay, unit in ifaces]  # corrected by what IOL sends
@@ -146,9 +162,15 @@ def main(argv: list[str] | None = None) -> int:
         os._exit(127)
 
     def bye(*_):
+        # take the IOL child down with us: SIGTERM, wait up to ~1s, then SIGKILL, so no IOL process is
+        # left orphaned (holding its netio socket) after a stop/destroy
         try:
             os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
+            for _ in range(20):
+                time.sleep(0.05)
+                os.kill(pid, 0)
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, ChildProcessError):
             pass
         me.unlink(missing_ok=True)
         peer.unlink(missing_ok=True)
@@ -160,8 +182,12 @@ def main(argv: list[str] | None = None) -> int:
 
     viewers: dict[socket.socket, Telnet] = {}
     history = bytearray()
+    tap_out = {fd: collections.deque(maxlen=MAXQ) for fd in tap_fds}  # frames waiting to be written to each tap
+    dgram_out: collections.deque = collections.deque(maxlen=MAXQ)  # frames waiting to be sent to IOL
     while True:
-        rl, _, _ = select.select([master, srv, dgram, *tap_fds, *viewers], [], [], 1.0)
+        writers = [fd for fd, q in tap_out.items() if q]
+        timeout = 0.02 if dgram_out else 1.0  # frames waiting for IOL (its recv was full): retry soon, don't spin
+        rl, wl, _ = select.select([master, srv, dgram, *tap_fds, *viewers], writers, [], timeout)
         for s in rl:
             if s is master:
                 try:
@@ -190,20 +216,18 @@ def main(argv: list[str] | None = None) -> int:
                     viewers[conn] = Telnet()
                 except OSError:
                     conn.close()
-            elif s is dgram:
-                try:
-                    frame = dgram.recv(65600)
-                except OSError:
-                    continue
-                if len(frame) < 8:
-                    continue
-                k = frame[4] & 0x0F  # our port k/k
-                if k < len(tap_fds):
-                    out_port[k] = frame[5]
+            elif s is dgram:  # IOL -> taps: drain every queued frame at once so IOL's TX queue never backs up
+                while True:
                     try:
-                        os.write(tap_fds[k], frame[8:])
-                    except OSError:
-                        pass
+                        frame = dgram.recv(65600)
+                    except (BlockingIOError, OSError):
+                        break
+                    if len(frame) < 8:
+                        continue
+                    k = frame[4] & 0x0F  # our port k/k
+                    if k < len(tap_fds):
+                        out_port[k] = frame[5]
+                        tap_out[tap_fds[k]].append(frame[8:])  # queued, written when the tap is writable
             elif s in viewers:
                 try:
                     data = s.recv(4096)
@@ -216,17 +240,39 @@ def main(argv: list[str] | None = None) -> int:
                 keys = viewers[s].feed(data)
                 if keys:
                     os.write(master, keys)
-            else:  # a tap
+            else:  # a tap -> IOL: drain the tap, queue the frames (sent to IOL below, never blocking the loop)
                 k = by_fd[s]
+                while True:
+                    try:
+                        data = os.read(s, 65536)
+                    except (BlockingIOError, OSError):
+                        break
+                    if not data:
+                        break
+                    hdr = struct.pack(">HHBBBB", a.id, a.id + BRIDGE_OFFSET, out_port[k], port_byte(k, k), 1, 0)
+                    dgram_out.append(hdr + data)
+
+        for s in wl:  # taps that became writable: flush their queued frames
+            q = tap_out.get(s)
+            while q:
                 try:
-                    data = os.read(s, 65536)
+                    os.write(s, q[0])
+                except BlockingIOError:
+                    break  # tap full again: the rest waits for the next writable event
                 except OSError:
+                    q.popleft()  # unrecoverable for this frame: drop it and move on
                     continue
-                hdr = struct.pack(">HHBBBB", a.id, a.id + BRIDGE_OFFSET, out_port[k], port_byte(k, k), 1, 0)
-                try:
-                    dgram.sendto(hdr + data, str(peer))
-                except OSError:
-                    pass  # IOL not listening yet
+                q.popleft()
+
+        while dgram_out:  # flush frames to IOL; if its recv queue is momentarily full, retry next loop (no spin)
+            try:
+                dgram.sendto(dgram_out[0], str(peer))
+            except OSError as exc:
+                if exc.errno in (errno.EAGAIN, errno.ENOBUFS):
+                    break
+                dgram_out.popleft()  # e.g. IOL not listening yet: drop this frame and move on
+                continue
+            dgram_out.popleft()
 
 
 if __name__ == "__main__":
