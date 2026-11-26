@@ -121,6 +121,17 @@ class IolDriver:
             old = sorted(p for p in d.glob("nvram_*") if p != mine)
             if old and not mine.exists():
                 old[-1].rename(mine)
+            # The high_iron L2 IOL builds expect their own .bin inside the working directory (beside NETMAP and
+            # nvram_<id>), the way EVE-NG lays a node folder out; run from elsewhere and they flood every port with
+            # the bogus %AMDP2_FE-6-EXCESSCOLL. Link the image into the node dir and launch it from there.
+            link = d / binary.name
+            try:
+                if link.is_symlink() or link.exists():
+                    link.unlink()
+                link.symlink_to(binary)
+                binary = link
+            except OSError:
+                pass  # keep the absolute path if the symlink cannot be created
         args = [sys.executable, "-m", "netso.iolwrap", "--dir", str(d), "--bin", str(binary), "--id", str(iol_id),
                 "--port", str(state.console_port), "--ram", str(node.ram), "--eth", str(max(1, (len(node.interfaces) + 3) // 4))]
         if iourc_path().is_file():
